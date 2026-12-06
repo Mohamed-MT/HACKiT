@@ -358,7 +358,6 @@ Important design and safety features include:
 
 These safeguards reduce risk; they do not guarantee that every answer is safe, correct, or appropriate. Guardrails can be bypassed or changed, and AI-generated guidance can be inaccurate. Always verify commands and understand their effects before running them.
 
-For security reporting instructions and a description of the project's security boundaries, see [SECURITY.md](SECURITY.md).
 
 ## Privacy
 
@@ -403,7 +402,6 @@ For more detailed provider-specific troubleshooting, see the [AI Setup Guide](do
 |---|---|
 | `README.md` | Project overview, installation, and usage instructions. |
 | `docs/AI_SETUP.md` | Detailed AI provider setup and troubleshooting. |
-| `SECURITY.md` | Security policy and vulnerability reporting. |
 | `LICENSE` | MIT license. |
 
 ## Contributing and development
