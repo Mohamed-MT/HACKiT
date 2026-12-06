@@ -89,6 +89,12 @@ fi
 
 echo
 echo -e "${BOLD}${GREEN}Done.${RESET} Run ${BOLD}hackit${RESET} to get started, or ${BOLD}hackit --help${RESET} for subcommands."
+echo
+echo -e "${BOLD}Pick your AI${RESET} (HACKiT doesn't bundle a model; the first run walks you through it):"
+echo "  - Free & private: install Ollama (https://ollama.com/download), then: ollama pull <model>"
+echo "  - Or use your own API key (Anthropic, OpenAI, or any OpenAI-compatible service)"
+echo "  - Or skip AI and use the built-in knowledge base"
+echo "See README.md > 'Set up the AI' for the details. HACKiT never runs commands for you."
 if [ "$INSTALL_GUI" = "y" ]; then
     echo -e "Launch the GUI any time with ${BOLD}hackit gui${RESET}."
 fi

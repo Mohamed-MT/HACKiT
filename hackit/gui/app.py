@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import shlex
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -19,32 +18,49 @@ from PyQt6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from hackit import __version__
-from hackit.gui.widgets import AuthorizationDialog, CommandBuilderDialog, ToolDetailPanel
-from hackit.intent import classify
-from hackit.knowledge import CATEGORY_LABELS, ToolInfo
+from hackit import __version__, sysindex
+from hackit.assistant import Answer, Assistant, Plan
+from hackit.config import HackitConfig, ensure_dirs, load_config
+from hackit.gui.widgets import (
+    AnswerView,
+    CommandBuilderDialog,
+    SettingsDialog,
+    ToolDetailPanel,
+    ensure_acknowledged,
+    run_async,
+)
+from hackit.guardrails import DISCLAIMER, MAX_QUERY_CHARS, extract_code_blocks
+from hackit.knowledge import CATEGORY_LABELS, RiskLevel, ToolInfo
 from hackit.knowledge.registry import ALL_TOOLS, list_category
-from hackit.safety import log_action
+from hackit.llm import describe
 from hackit.system_check import is_installed, rank_by_installed
 
 STYLE_PATH = Path(__file__).parent / "styles.qss"
 
 
+def _needs_ack(tool: ToolInfo) -> bool:
+    from hackit.guardrails import HIGH_RISK_CATEGORIES
+
+    return tool.risk == RiskLevel.HIGH or tool.category in HIGH_RISK_CATEGORIES
+
+
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, cfg: HackitConfig | None = None) -> None:
         super().__init__()
         self.setWindowTitle(f"HACKiT v{__version__}")
-        self.resize(1180, 760)
+        self.resize(1240, 800)
 
-        self._session_authorized = False
-        self._session_scope = ""
+        ensure_dirs()
+        self.cfg = cfg or load_config()
+        self.assistant = Assistant(self.cfg, sysindex.load_index())
         self._current_tools: list[ToolInfo] = []
-        self._process: QProcess | None = None
+        self._selected_tool: ToolInfo | None = None
+        self._turns: list[tuple[str, str]] = []
+        self._busy = False
 
         central = QWidget()
         central.setObjectName("centralWidget")
@@ -63,9 +79,15 @@ class MainWindow(QMainWindow):
         body.setStretchFactor(1, 1)
         root.addWidget(body, stretch=1)
 
-        self.statusBar().showMessage("Ready — ask an objective, or browse categories on the left.")
+        footer = QLabel(DISCLAIMER)
+        footer.setWordWrap(True)
+        footer.setTextFormat(Qt.TextFormat.PlainText)
+        footer.setStyleSheet("color:#7d8fa8; padding:6px 20px; font-size:11px;")
+        root.addWidget(footer)
+
         self._populate_category_list()
         self._load_tools(ALL_TOOLS)
+        self._refresh_status()
 
     # ---------------------------------------------------------------- UI
     def _build_header(self) -> QFrame:
@@ -78,7 +100,7 @@ class MainWindow(QMainWindow):
         title_box = QVBoxLayout()
         title = QLabel("HACKiT")
         title.setObjectName("appTitle")
-        subtitle = QLabel("AI-powered penetration testing assistant for Kali Linux")
+        subtitle = QLabel("Your AI teacher for Kali Linux. It explains; you run.")
         subtitle.setObjectName("appSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -86,14 +108,28 @@ class MainWindow(QMainWindow):
         layout.addStretch()
 
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Describe your objective, e.g. 'scan a network for open ports'...")
-        self.search_box.setFixedWidth(440)
+        self.search_box.setMaxLength(MAX_QUERY_CHARS)
+        self.search_box.setPlaceholderText("Ask in plain English, e.g. 'how do I find open ports on my lab network?'")
+        self.search_box.setFixedWidth(460)
         self.search_box.returnPressed.connect(self._on_ask)
         layout.addWidget(self.search_box)
 
-        ask_btn = QPushButton("Ask")
-        ask_btn.clicked.connect(self._on_ask)
-        layout.addWidget(ask_btn)
+        self.ask_btn = QPushButton("Ask")
+        self.ask_btn.clicked.connect(self._on_ask)
+        layout.addWidget(self.ask_btn)
+
+        self.new_btn = QPushButton("New chat")
+        self.new_btn.clicked.connect(self._on_new_chat)
+        layout.addWidget(self.new_btn)
+
+        self.scan_btn = QPushButton("Scan system")
+        self.scan_btn.setToolTip("Read-only scan of installed tools and man pages so answers can cover this machine")
+        self.scan_btn.clicked.connect(self._on_scan)
+        layout.addWidget(self.scan_btn)
+
+        settings_btn = QPushButton("AI settings")
+        settings_btn.clicked.connect(self._on_settings)
+        layout.addWidget(settings_btn)
         return bar
 
     def _build_sidebar(self) -> QFrame:
@@ -118,7 +154,6 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(14, 0, 0, 0)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
-
         top_splitter = QSplitter(Qt.Orientation.Horizontal)
 
         self.tool_table = QTableWidget(0, 4)
@@ -126,6 +161,7 @@ class MainWindow(QMainWindow):
         self.tool_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.tool_table.verticalHeader().setVisible(False)
         self.tool_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.tool_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tool_table.setAlternatingRowColors(True)
         self.tool_table.itemSelectionChanged.connect(self._on_tool_selected)
         top_splitter.addWidget(self.tool_table)
@@ -136,30 +172,36 @@ class MainWindow(QMainWindow):
         self.detail_panel = ToolDetailPanel()
         right_layout.addWidget(self.detail_panel, stretch=1)
 
-        self.run_button = QPushButton("Build && Run Command")
-        self.run_button.setEnabled(False)
-        self.run_button.clicked.connect(self._on_run_clicked)
-        right_layout.addWidget(self.run_button)
+        self.build_button = QPushButton("Build command (to copy)")
+        self.build_button.setEnabled(False)
+        self.build_button.clicked.connect(self._on_build_clicked)
+        right_layout.addWidget(self.build_button)
 
         top_splitter.addWidget(right_panel)
         top_splitter.setStretchFactor(0, 1)
         top_splitter.setStretchFactor(1, 1)
         splitter.addWidget(top_splitter)
 
-        log_frame = QFrame()
-        log_frame.setObjectName("panel")
-        log_layout = QVBoxLayout(log_frame)
-        log_label = QLabel("COMMAND OUTPUT")
-        log_label.setStyleSheet("color:#ff2bd6; font-weight:600; letter-spacing:1.5px; font-size:11px;")
-        log_layout.addWidget(log_label)
-        self.log_view = QTextEdit()
-        self.log_view.setObjectName("commandLog")
-        self.log_view.setReadOnly(True)
-        log_layout.addWidget(self.log_view)
-        splitter.addWidget(log_frame)
+        answer_frame = QFrame()
+        answer_frame.setObjectName("panel")
+        answer_layout = QVBoxLayout(answer_frame)
+        head = QHBoxLayout()
+        label = QLabel("ANSWER")
+        label.setStyleSheet("color:#ff2bd6; font-weight:600; letter-spacing:1.5px; font-size:11px;")
+        head.addWidget(label)
+        head.addStretch()
+        self.copy_cmds_btn = QPushButton("Copy commands")
+        self.copy_cmds_btn.setToolTip("Copies the command blocks from the latest answer so you can paste them into your terminal")
+        self.copy_cmds_btn.clicked.connect(self._on_copy_commands)
+        self.copy_cmds_btn.setEnabled(False)
+        head.addWidget(self.copy_cmds_btn)
+        answer_layout.addLayout(head)
+        self.answer_view = AnswerView()
+        answer_layout.addWidget(self.answer_view)
+        splitter.addWidget(answer_frame)
 
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
         layout.addWidget(splitter)
         return container
 
@@ -184,106 +226,157 @@ class MainWindow(QMainWindow):
             self.tool_table.setItem(row, 2, QTableWidgetItem("yes" if is_installed(tool) else "no"))
             self.tool_table.setItem(row, 3, QTableWidgetItem(tool.summary))
 
+    def _refresh_status(self, extra: str = "") -> None:
+        idx = self.assistant.index
+        scan = sysindex.summarize(idx) if idx else "no system scan yet (click 'Scan system')"
+        msg = f"AI: {describe(self.cfg)}   |   {scan}"
+        self.statusBar().showMessage(f"{msg}   |   {extra}" if extra else msg)
+
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        for w in (self.ask_btn, self.new_btn, self.scan_btn):
+            w.setEnabled(not busy)
+
     # ---------------------------------------------------------- handlers
     def _on_category_selected(self, item: QListWidgetItem) -> None:
         key = item.data(Qt.ItemDataRole.UserRole)
         tools = list_category(key) if key else ALL_TOOLS
         self._load_tools(tools)
-        self.statusBar().showMessage(f"Showing {len(tools)} tools" + (f" in {item.text()}" if key else ""))
+        self._refresh_status(f"showing {len(tools)} tools" + (f" in {item.text()}" if key else ""))
 
     def _on_tool_selected(self) -> None:
         rows = self.tool_table.selectionModel().selectedRows()
         if not rows:
-            self.run_button.setEnabled(False)
+            self.build_button.setEnabled(False)
             return
         tool = self._current_tools[rows[0].row()]
+        if _needs_ack(tool) and not ensure_acknowledged(self):
+            self.detail_panel.setHtml(
+                "<p style='color:#f5c542;'>I'll hold off on explaining this one until you confirm you'll only "
+                "use it on systems you own or are authorized to test. Click it again when you're ready.</p>"
+            )
+            self.build_button.setEnabled(False)
+            self._selected_tool = None
+            self.tool_table.clearSelection()
+            return
         self.detail_panel.show_tool(tool)
-        self.run_button.setEnabled(True)
+        self.build_button.setEnabled(True)
         self._selected_tool = tool
 
     def _on_ask(self) -> None:
+        if self._busy:
+            return
         query = self.search_box.text().strip()
         if not query:
             return
-        result = classify(query)
-        if not result.candidates:
-            self.statusBar().showMessage("No confident match — try browsing a category instead.")
-            self.detail_panel.setHtml(
-                "<p style='color:#f5c542;'>I couldn't confidently match that to a specific tool. "
-                "Try a category on the left, or rephrase.</p>"
-            )
-            return
-        self._load_tools(result.candidates)
-        self.tool_table.selectRow(0)
-        label = result.category_label or "General"
-        self.statusBar().showMessage(f"Best match area: {label} (confidence: {result.confidence})")
+        plan = self.assistant.prepare(query)
+        self.search_box.clear()
 
-    def _on_run_clicked(self) -> None:
-        tool = getattr(self, "_selected_tool", None)
+        if plan.refusal:
+            self._add_turn(query if plan.refusal_kind != "secret" else "[hidden: looks like a secret]", plan.refusal)
+            return
+        if plan.needs_ack and not ensure_acknowledged(self):
+            self._add_turn(query, "I'll hold off on that topic until you confirm you'll only use it on systems you own or are authorized to test. Other questions are fine.")
+            return
+
+        self._set_busy(True)
+        self._refresh_status("thinking..." if plan.use_ai else "looking that up...")
+        run_async(lambda: self.assistant.generate(plan), lambda ans, err: self._on_answer(plan, ans, err))
+
+    def _on_answer(self, plan: Plan, answer: Answer | None, error: Exception | None) -> None:
+        self._set_busy(False)
+        self._refresh_status()
+        if error is not None or answer is None:
+            self._add_turn(plan.query, f"Something went wrong ({type(error).__name__ if error else 'unknown'}). Nothing was run. Please try again.")
+            return
+
+        if answer.kind == "ai":
+            if answer.high_risk_output and not plan.needs_ack and not ensure_acknowledged(self):
+                self.assistant.discard_last_turn()
+                self._add_turn(plan.query, "I'll hold off on that topic until you confirm you'll only use it on systems you own or are authorized to test. Other questions are fine.")
+                return
+            self._add_turn(plan.query, answer.markdown)
+            if plan.result and plan.result.candidates:
+                self._load_tools(plan.result.candidates)
+            return
+
+        # Knowledge-base answer (AI off, locked, or it failed)
+        result = answer.result
+        notes: list[str] = []
+        if answer.error:
+            notes.append(f"> {answer.error}")
+        elif not plan.use_ai:
+            notes.append("> AI is off, so this answer comes from the built-in knowledge base. Open **AI settings** to turn on step-by-step AI answers.")
+        if result and result.candidates:
+            top = result.candidates[0]
+            notes.append(f"Best match: **{top.name}** ({result.category_label or 'General'}). Its full details, command and flag explanations are in the panel above.")
+            self._load_tools(result.candidates)
+            self.tool_table.selectRow(0)
+        else:
+            notes.append("I couldn't confidently match that to a tool. Try browsing a category on the left, or rephrase.")
+        self._add_turn(plan.query, "\n\n".join(notes))
+
+    def _add_turn(self, question: str, answer_md: str) -> None:
+        self._turns.append((question, answer_md))
+        del self._turns[:-30]
+        self.answer_view.show_turns(self._turns)
+        self.copy_cmds_btn.setEnabled(bool(extract_code_blocks(answer_md)))
+
+    def _on_copy_commands(self) -> None:
+        if not self._turns:
+            return
+        blocks = extract_code_blocks(self._turns[-1][1])
+        clipboard = QApplication.clipboard()
+        if blocks and clipboard is not None:
+            clipboard.setText("\n".join(blocks))
+            self._refresh_status("commands copied to clipboard. Paste them into your own terminal")
+
+    def _on_new_chat(self) -> None:
+        if self._busy:
+            return
+        self.assistant.reset()
+        self._turns.clear()
+        self.answer_view.show_placeholder()
+        self.copy_cmds_btn.setEnabled(False)
+
+    def _on_scan(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self._refresh_status("scanning (read-only)...")
+
+        def work() -> sysindex.SystemIndex:
+            index = sysindex.build_index()
+            if index.entries:
+                sysindex.save_index(index)
+            return index
+
+        def done(index, err) -> None:
+            self._set_busy(False)
+            if err is not None or index is None or not index.entries:
+                self._refresh_status("scan found nothing to index (is this a Debian/Kali system?)")
+                return
+            self.assistant.index = index
+            self._refresh_status("scan complete")
+
+        run_async(work, done)
+
+    def _on_settings(self) -> None:
+        if SettingsDialog(self.cfg, self).exec():
+            self.assistant.cfg = self.cfg
+            self._refresh_status("settings saved")
+
+    def _on_build_clicked(self) -> None:
+        tool = self._selected_tool
         if tool is None:
             return
-
-        if not self._session_authorized:
-            dialog = AuthorizationDialog(self)
-            if dialog.exec() != AuthorizationDialog.DialogCode.Accepted:
-                return
-            self._session_authorized = True
-            self._session_scope = dialog.scope_text()
-            self._append_log(f"[authorization] scope confirmed: {self._session_scope}\n")
-
-        builder = CommandBuilderDialog(tool, self)
-        if builder.exec() != CommandBuilderDialog.DialogCode.Accepted:
+        if _needs_ack(tool) and not ensure_acknowledged(self):
             return
-
-        command = builder.final_command()
-        self._run_command(tool, command)
-
-    # --------------------------------------------------------- execution
-    def _run_command(self, tool: ToolInfo, command: str) -> None:
-        # shlex.split, not str.split() — must match executor.py's
-        # parsing exactly, or a quoted value (a password with a
-        # space, a path with a space) silently splits into the wrong
-        # number of arguments here vs. what the approval dialog showed.
-        try:
-            parts = shlex.split(command)
-        except ValueError as e:
-            self._append_log(f"[error] couldn't parse that command: {e}\n")
-            log_action(tool.name, command, approved=True, output_summary="gui_parse_error")
-            return
-        if not parts:
-            self._append_log("[error] empty command — nothing to run.\n")
-            return
-
-        self._append_log(f"\n$ {command}\n")
-        log_action(tool.name, command, approved=True, output_summary="gui_start")
-
-        self._process = QProcess(self)
-        self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self._process.readyReadStandardOutput.connect(self._on_process_output)
-        self._process.finished.connect(lambda code, _status: self._on_process_finished(tool, command, code))
-        self._process.errorOccurred.connect(lambda _err: self._append_log(
-            f"[error] '{parts[0]}' isn't installed, not on PATH, or couldn't start. "
-            f"Try: sudo apt install {tool.package}\n"
-        ))
-        self._process.start(parts[0], parts[1:])
-
-    def _on_process_output(self) -> None:
-        if self._process is None:
-            return
-        data = bytes(self._process.readAllStandardOutput()).decode(errors="replace")
-        self._append_log(data)
-
-    def _on_process_finished(self, tool: ToolInfo, command: str, code: int) -> None:
-        self._append_log(f"\n[process exited with code {code}]\n")
-        log_action(tool.name, command, approved=True, output_summary=f"gui_exit={code}")
-
-    def _append_log(self, text: str) -> None:
-        self.log_view.insertPlainText(text)
-        self.log_view.verticalScrollBar().setValue(self.log_view.verticalScrollBar().maximum())
+        CommandBuilderDialog(tool, self).exec()
 
 
 def launch() -> None:
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
     try:
         app.setStyleSheet(STYLE_PATH.read_text())
     except OSError:

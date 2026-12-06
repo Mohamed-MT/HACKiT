@@ -1,9 +1,8 @@
 """
 Optional graphical interface for HACKiT (PyQt6).
 
-The GUI is a visual companion to the terminal experience, not a
-replacement: it browses the same knowledge base, builds the same
-commands, and routes every execution through the same approval flow
-as the terminal — it just presents it with a dark, cyberpunk-styled
-panel layout. Install with: pip install 'hackit[gui]'
+The GUI is a visual companion to the terminal experience: it asks the
+same AI teacher, browses the same knowledge base, and uses the same
+guardrails. Like the terminal, it never executes commands: it shows you
+what to type, and you run it yourself. Install with: pip install 'hackit[gui]'
 """

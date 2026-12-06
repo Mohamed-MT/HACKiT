@@ -65,4 +65,6 @@ CATEGORY_LABELS: dict[str, str] = {
     "password": "Password Auditing",  # nosec B105 — category label, not a credential
     "wireless": "Wireless Security",
     "forensics": "Digital Forensics",
+    "network": "Traffic Analysis & Networking",
+    "basics": "Kali & Linux Basics",
 }

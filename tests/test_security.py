@@ -14,18 +14,18 @@ import stat
 import pytest
 from rich.console import Console
 
+from conftest import point_config_at
 from hackit.validation import flag_injection_warning
 
 
 # --------------------------------------------------------------------
-# F1 / F2 — config & log files: atomic restrictive perms, symlink guard
+# F1 / F2 — config file: atomic restrictive perms, symlink guard
 # --------------------------------------------------------------------
 def test_config_file_created_with_owner_only_perms(tmp_path, monkeypatch):
     monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
     import hackit.config as config
 
-    importlib.reload(config)  # pick up the new HACKIT_HOME
+    point_config_at(monkeypatch, tmp_path)
 
     cfg = config.HackitConfig(anthropic_api_key="sk-ant-test")
     config.save_config(cfg)
@@ -38,10 +38,9 @@ def test_config_file_created_with_owner_only_perms(tmp_path, monkeypatch):
 
 def test_save_config_refuses_a_symlinked_config_path(tmp_path, monkeypatch):
     monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
     import hackit.config as config
 
-    importlib.reload(config)
+    point_config_at(monkeypatch, tmp_path)
 
     target = tmp_path.parent / "evil_target.txt"
     target.write_text("should not be touched")
@@ -56,10 +55,9 @@ def test_save_config_refuses_a_symlinked_config_path(tmp_path, monkeypatch):
 
 def test_load_config_degrades_gracefully_on_symlinked_or_malformed_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
     import hackit.config as config
 
-    importlib.reload(config)
+    point_config_at(monkeypatch, tmp_path)
     config.ensure_dirs()
 
     # Symlinked config.json -> load_config must not follow it, and must
@@ -73,91 +71,14 @@ def test_load_config_degrades_gracefully_on_symlinked_or_malformed_file(tmp_path
 
 def test_load_config_ignores_unknown_keys_instead_of_crashing(tmp_path, monkeypatch):
     monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
     import hackit.config as config
 
-    importlib.reload(config)
+    point_config_at(monkeypatch, tmp_path)
     config.ensure_dirs()
-    config.CONFIG_FILE.write_text('{"use_llm": false, "some_future_field_hackit_doesnt_know_yet": 123}')
+    config.CONFIG_FILE.write_text('{"ai_provider": "ollama", "some_future_field_hackit_doesnt_know_yet": 123}')
 
     cfg = config.load_config()  # must not raise TypeError
-    assert cfg.use_llm is False
-
-
-def test_confirm_every_command_cannot_be_disabled_via_config_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
-    import hackit.config as config
-
-    importlib.reload(config)
-    config.ensure_dirs()
-    config.CONFIG_FILE.write_text('{"confirm_every_command": false}')
-
-    cfg = config.load_config()
-    assert cfg.confirm_every_command is True  # invariant enforced regardless of file content
-
-
-# --------------------------------------------------------------------
-# F3 — log_sessions preference actually gates writing now
-# --------------------------------------------------------------------
-def test_log_sessions_false_suppresses_log_writes(tmp_path, monkeypatch):
-    monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
-    import hackit.config as config
-    import hackit.safety as safety
-
-    importlib.reload(config)
-    importlib.reload(safety)
-
-    cfg = config.HackitConfig(log_sessions=False)
-    config.save_config(cfg)
-
-    safety.log_action("nmap", "nmap -sV 10.10.10.5", approved=True, output_summary="exit=0")
-    assert not config.LOG_DIR.exists() or list(config.LOG_DIR.iterdir()) == []
-
-
-def test_log_sessions_true_writes_an_owner_only_log_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("HACKIT_HOME", str(tmp_path))
-    import importlib
-    import hackit.config as config
-    import hackit.safety as safety
-
-    importlib.reload(config)
-    importlib.reload(safety)
-
-    cfg = config.HackitConfig(log_sessions=True)
-    config.save_config(cfg)
-
-    safety.log_action("hydra", "hydra -l admin -p hunter2 ssh://10.10.10.5", approved=True, output_summary="exit=0")
-    files = list(config.LOG_DIR.iterdir())
-    assert len(files) == 1
-    assert stat.S_IMODE(os.stat(files[0]).st_mode) == 0o600
-
-
-# --------------------------------------------------------------------
-# F4 — Rich markup injection: dynamic text must render literally
-# --------------------------------------------------------------------
-def test_confirm_command_renders_markup_in_command_as_literal_text(monkeypatch):
-    from hackit.knowledge import RiskLevel, ToolInfo
-    from hackit import safety
-
-    tool = ToolInfo(
-        name="nmap", category="scanning", package="nmap", summary="t", description="t",
-        when_to_use="t", risk=RiskLevel.LOW, requires_target_auth=False,
-        command_template="nmap <target>",
-    )
-
-    buf = io.StringIO()
-    test_console = Console(file=buf, force_terminal=False, width=200)
-    monkeypatch.setattr(safety, "console", test_console)
-    monkeypatch.setattr("rich.prompt.Confirm.ask", lambda *a, **k: False)
-
-    safety.confirm_command(tool, "nmap [bold red]INJECTED[/]")
-    output = buf.getvalue()
-    # The literal bracket text must appear in the rendered output —
-    # if markup injection weren't neutralized, "INJECTED" would be
-    # styled (and the literal "[bold red]"/"[/]" text would vanish).
-    assert "[bold red]INJECTED[/]" in output
+    assert cfg.ai_provider == "ollama"
 
 
 # --------------------------------------------------------------------

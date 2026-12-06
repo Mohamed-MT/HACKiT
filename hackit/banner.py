@@ -17,11 +17,11 @@ def print_banner(console: Console) -> None:
     text = Text(BANNER, style="bold magenta")
     console.print(text)
     console.print(
-        f"  [cyan]AI-powered penetration testing assistant for Kali Linux[/]  "
+        f"  [cyan]AI teacher for Kali Linux and authorized security testing[/]  "
         f"[dim]v{__version__}[/]",
         justify="left",
     )
     console.print(
-        "  [dim]Describe what you want to do in plain English. "
+        "  [dim]Ask in plain English and learn step by step. HACKiT never runs commands. "
         "Type 'help' for commands, 'exit' to quit.[/]\n"
     )

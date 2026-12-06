@@ -9,9 +9,12 @@ from __future__ import annotations
 
 from hackit.knowledge import CATEGORY_LABELS, ToolInfo
 from hackit.knowledge import (
+    additional,
+    basics,
     enumeration,
     exploitation,
     forensics,
+    network,
     password,
     recon,
     scanning,
@@ -20,7 +23,7 @@ from hackit.knowledge import (
     wireless,
 )
 
-_MODULES = [recon, scanning, enumeration, vuln_assessment, webapp, exploitation, password, wireless, forensics]
+_MODULES = [recon, scanning, enumeration, vuln_assessment, webapp, exploitation, password, wireless, forensics, network, basics, additional]
 
 ALL_TOOLS: list[ToolInfo] = [tool for mod in _MODULES for tool in mod.TOOLS]
 
@@ -99,6 +102,10 @@ def search(query: str, limit: int = 5) -> list[tuple[ToolInfo, float]]:
             (tool.when_to_use, 0.75),
         ]
         score = 0.0
+        # A tool named outright in the question should always win over tools
+        # that merely mention it (e.g. "with nmap" must not rank rustscan first).
+        if tool.name.lower() in tokens:
+            score += 12.0
         for text, weight in haystack_weighted:
             text_l = text.lower()
             for tok, pattern in token_patterns.items():

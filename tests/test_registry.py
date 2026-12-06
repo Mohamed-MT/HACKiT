@@ -55,11 +55,17 @@ def test_search_empty_query_returns_nothing():
 
 
 def test_command_templates_are_single_commands_without_shell_comments():
-    # The executor intentionally does not invoke a shell. Keep templates
-    # limited to one command and put follow-up instructions in next_steps.
+    # Templates are copy-and-paste commands. Keep each to one simple
+    # command (no chaining, pipes or comments) and put follow-ups in next_steps.
     for tool in ALL_TOOLS:
         assert "&&" not in tool.command_template, tool.name
         assert "||" not in tool.command_template, tool.name
         assert "|" not in tool.command_template, tool.name
         assert ";" not in tool.command_template, tool.name
         assert " #" not in tool.command_template, tool.name
+
+
+def test_tool_named_in_the_question_ranks_first():
+    for name in ("nmap", "hydra", "gobuster", "ffuf", "sqlmap"):
+        assert search(f"how do I use {name} to learn it", limit=5)[0][0].name == name
+    assert search("how do I scan ports with nmap", limit=3)[0][0].name == "nmap"

@@ -19,7 +19,7 @@ from hackit.intent import IntentResult
 from hackit.knowledge import ToolInfo
 from hackit.knowledge.registry import ALL_TOOLS
 from hackit.system_check import is_installed
-from hackit.validation import flag_injection_warning
+from hackit.validation import flag_injection_warning, render_command, shell_warning
 
 console = Console()
 
@@ -32,16 +32,22 @@ def print_help() -> None:
     table = Table(title="HACKiT commands", show_header=True, header_style="bold magenta")
     table.add_column("Command")
     table.add_column("What it does")
-    table.add_row("<plain English objective>", "e.g. 'scan a network for open ports'")
-    table.add_row("tools [category]", "List known tools, optionally filtered by category")
+    table.add_row("<plain English question>", "e.g. 'how do I find open ports on my lab network?' — the AI teacher answers step by step")
+    table.add_row("ai setup", "Choose an AI: Ollama (free, local) or your own API key (kept in memory for this session by default)")
+    table.add_row("ai status / ai test", "Show which AI is active / check that it works")
+    table.add_row("scan", "Scan this machine (read-only) so answers can cover the tools installed here")
+    table.add_row("new", "Start a fresh conversation")
+    table.add_row("tools [category]", "List knowledge-base tools, optionally filtered by category")
     table.add_row("show <tool name>", "Show full details for a specific tool")
+    table.add_row("build <tool name>", "Fill in a command's placeholders and print it so YOU can copy and run it")
     table.add_row("categories", "List engagement-phase categories")
     table.add_row("status", "Show which knowledge-base tools are installed on this system")
     table.add_row("gui", "Launch the optional graphical interface")
-    table.add_row("config", "View/update API key and preferences")
+    table.add_row("config", "Show current settings")
     table.add_row("help", "Show this help")
     table.add_row("exit / quit", "Leave HACKiT")
     console.print(table)
+    console.print("[dim]HACKiT never runs commands — it teaches; you do the typing.[/]")
 
 
 def print_categories() -> None:
@@ -93,8 +99,8 @@ def print_tool_card(tool: ToolInfo, explanation: str | None = None) -> None:
     # plain f-strings below do, since console.print() on a bare string
     # always interprets [tags].
     body = explanation.strip() if explanation else tool.description
-    console.print(Markdown(f"**What it does:** {body}"))
-    console.print(Markdown(f"**When to use it:** {tool.when_to_use}"))
+    console.print(Markdown(f"**What it does:** {body}", hyperlinks=False))
+    console.print(Markdown(f"**When to use it:** {tool.when_to_use}", hyperlinks=False))
     console.print(f"[dim]Risk level:[/] [{risk_style}]{_esc(tool.risk_label())}[/]")
 
     console.print("\n[bold]Command:[/]")
@@ -134,6 +140,7 @@ def print_tool_card(tool: ToolInfo, explanation: str | None = None) -> None:
             f"HACKiT can still explain it, but you'll need to install it "
             f"(sudo apt install {_esc(tool.package)}) before running it."
         )
+    print_disclaimer()
 
 
 def print_candidates(result: IntentResult) -> None:
@@ -150,8 +157,8 @@ def print_candidates(result: IntentResult) -> None:
 def build_command_interactively(tool: ToolInfo) -> str:
     """
     Walks the user through filling in every <placeholder> in a tool's
-    command_template, producing a concrete command. Never executes
-    anything itself — that's executor.py's job, after safety approval.
+    command_template, producing a concrete command string. HACKiT never
+    executes it — the caller just displays it for the user to copy.
     """
     command = tool.command_template
     placeholders = PLACEHOLDER_RE.findall(command)
@@ -159,19 +166,44 @@ def build_command_interactively(tool: ToolInfo) -> str:
         return command
 
     console.print(f"\n[bold]Let's build the exact command for {tool.name}.[/]")
-    seen: set[str] = set()
+    values: dict[str, str] = {}
     for ph in placeholders:
-        if ph in seen:
+        if ph in values:
             continue
-        seen.add(ph)
         hint = tool.args_explained.get(f"<{ph}>", "")
         prompt_text = f"  {ph}" + (f" [dim]({hint})[/]" if hint else "")
         value = Prompt.ask(prompt_text)
-        warning = flag_injection_warning(ph, value)
-        if warning:
-            console.print(f"  [yellow]⚠ {_esc(warning)}[/]")
-        command = command.replace(f"<{ph}>", value)
-    return command
+        for warning in (flag_injection_warning(ph, value), shell_warning(ph, value)):
+            if warning:
+                console.print(f"  [yellow]⚠ {_esc(warning)}[/]")
+        values[ph] = value
+    return render_command(command, values)
+
+
+def print_disclaimer() -> None:
+    from hackit.guardrails import DISCLAIMER
+
+    console.print(f"\n[dim italic]{_esc(DISCLAIMER)}[/]")
+
+
+def print_answer(markdown: str) -> None:
+    """Renders sanitized model/refusal Markdown. Links are never made clickable in the terminal."""
+    console.print(Panel(Markdown(markdown, hyperlinks=False), border_style="magenta", title="[bold magenta]HACKiT[/]"))
+    print_disclaimer()
+
+
+def print_copy_command(tool: ToolInfo, command: str) -> None:
+    style = RISK_COLORS[tool.risk.value]
+    console.print(
+        Panel(
+            f"[bold]{_esc(command)}[/]\n\n[dim]Risk: {_esc(tool.risk_label())}. Copy it, read it, and run it yourself — HACKiT does not execute anything.[/]",
+            title=f"[bold]Your command: {_esc(tool.name)}[/]",
+            border_style=style,
+        )
+    )
+    if tool.requires_target_auth:
+        console.print("[yellow]Only run this against systems you own or are explicitly authorized to test.[/]")
+    print_disclaimer()
 
 
 def find_tool_fuzzy(name: str) -> ToolInfo | None:

@@ -20,6 +20,8 @@ _BINARY_OVERRIDES: dict[str, str] = {
     "openvas": "gvm-start",
     "volatility3": "vol",
     "zaproxy": "zap.sh",
+    "netcat": "nc",
+    "cd": "bash",  # shell builtin
 }
 
 

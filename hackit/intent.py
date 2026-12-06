@@ -9,10 +9,9 @@ free-text objective into:
   2. A ranked shortlist of candidate tools from the knowledge base
 
 It is deliberately simple and fully offline (keyword/phrase scoring)
-so HACKiT works with zero configuration. When an Anthropic API key is
-configured, hackit.llm uses this shortlist as grounding context to
-produce a more natural explanation — the LLM never invents tools or
-commands outside this vetted knowledge base.
+so HACKiT works with zero configuration. When an AI provider is
+configured, hackit.assistant uses this shortlist as grounding context
+for the AI teacher's answer, alongside man pages from the local system.
 """
 from __future__ import annotations
 
@@ -63,6 +62,15 @@ _CATEGORY_PHRASES: dict[str, list[str]] = {
     "forensics": [
         "forensic", "forensics", "memory dump", "disk image", "metadata", "exif",
         "incident response", "firmware", "recover deleted", "timeline analysis",
+    ],
+    "network": [
+        "packet capture", "capture traffic", "sniff", "pcap", "wireshark", "tcpdump", "tshark",
+        "netcat", "analyze traffic", "network traffic",
+    ],
+    "basics": [
+        "terminal", "command line", "linux command", "change directory", "list files", "file permission",
+        "navigate", "install a package", "install software", "manual page", "man page", "run a service",
+        "start a service", "my ip", "unzip", "rockyou",
     ],
 }
 
