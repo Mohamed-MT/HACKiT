@@ -51,7 +51,7 @@ The AI model is not given tools or direct access to your terminal.
 ## Requirements
 
 - **Operating system:** Linux. HACKiT is designed primarily for Kali Linux and other Debian-based distributions.
-- **Python:** 3.10 or newer.
+- **Python:** 3.11 or newer.
 - **AI provider (optional):** Ollama, an Anthropic API key, or an OpenAI-compatible API key and endpoint.
 - **Graphical interface (optional):** PyQt6 and `markdown-it-py`.
 - **Cybersecurity tools:** Install separately. HACKiT does not install or execute them.
