@@ -13,7 +13,6 @@
 
 # HACKiT
 
-**An AI-powered learning assistant for Kali Linux and authorized cybersecurity testing.**
 
 HACKiT helps you understand cybersecurity tools and learn how to use them through plain-English questions. Ask what you want to accomplish, and it provides explanations, suggested tools, example commands, and step-by-step guidance.
 
