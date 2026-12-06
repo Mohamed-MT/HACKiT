@@ -7,7 +7,7 @@ name = "hackit"
 version = "0.2.1"
 description = "AI teacher for Kali Linux and authorized security testing: ask in plain English, learn step by step. Never runs commands."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "HACKiT Project" }]
 keywords = ["kali-linux", "pentest", "security", "cli", "cybersecurity", "ai-assistant", "ollama", "education"]
