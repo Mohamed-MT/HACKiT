@@ -1,3 +1,16 @@
+<table>
+  <tr>
+    <td width="460">
+      <img width="450" alt="HACKiT" src="https://github.com/user-attachments/assets/ff375a08-b21c-4252-b0d6-0ff7dd262a30" />
+    </td>
+    <td>
+      <h1>HACKiT</h1>
+      <p><strong>An AI-powered learning assistant for Kali Linux and authorized cybersecurity testing.</strong></p>
+      <p>Ask what you want to accomplish in plain English and get clear tool recommendations, example commands, and step-by-step guidance.</p>
+    </td>
+  </tr>
+</table>
+
 # HACKiT
 
 **An AI-powered learning assistant for Kali Linux and authorized cybersecurity testing.**
